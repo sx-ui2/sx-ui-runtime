@@ -1,7 +1,8 @@
 {
   "runtime": "caddy-naive",
   "version": "2.11.9-l4.1",
-  "upstream_tag": "v2.11.9-l4.1",
+  "upstream_tag": "v2.11.9",
+  "caddy_l4": "v0.1.3",
   "release_tag": "caddy-naive-v2.11.9-l4.1",
   "run_id": "49199668423",
   "run_number": "894",
