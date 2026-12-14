@@ -26,6 +26,10 @@ if [[ $# -lt 3 ]]; then
 fi
 
 VERSION="${1#v}"
+# The first L4 build has its own release so the older Naive-only tag stays intact.
+CADDY_VERSION="${VERSION%-l4.1}"
+L4_VERSION=v0.1.3
+export GOTOOLCHAIN=go1.26.9+auto
 ARCH="$2"
 OUTPUT_DIR="$3"
 
@@ -83,14 +87,49 @@ fi
 
 pushd "${WORK_DIR}" >/dev/null
 CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" \
-  "${XCADDY_BIN}" build "v${VERSION}" \
+  "${XCADDY_BIN}" build "v${CADDY_VERSION}" \
     --output "${OUTPUT_DIR}/caddy" \
+    --with "github.com/mholt/caddy-l4@${L4_VERSION}" \
     --with "github.com/caddyserver/forwardproxy=${FORWARDPROXY_DIR}"
 popd >/dev/null
+
+binary="${OUTPUT_DIR}/caddy"
+go version -m "${binary}" | awk -v wanted="v${CADDY_VERSION}" '
+  $2 == "github.com/caddyserver/caddy/v2" && $3 == wanted { found = 1 }
+  END { exit !found }'
+if [[ "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" == "linux/${ARCH}" ]]; then
+  modules="$("${binary}" list-modules)"
+  for module in caddy.listeners.layer4 layer4.matchers.tls layer4.handlers.proxy http.handlers.forward_proxy; do
+    grep -Fxq "${module}" <<< "${modules}" || { echo "missing ${module}" >&2; exit 1; }
+  done
+  "${binary}" validate --adapter caddyfile --config - <<'CADDY'
+{
+  auto_https off
+  servers :8443 {
+    protocols h1 h2
+    listener_wrappers {
+      layer4 {
+        @node tls sni node.example.com
+        route @node {
+          proxy 127.0.0.1:9000
+        }
+      }
+      tls
+    }
+  }
+}
+https://site.example.com:8443 {
+  tls internal
+  reverse_proxy /rpc/* h2c://127.0.0.1:9001
+}
+CADDY
+fi
 
 cat > "${OUTPUT_DIR}/build-info.json" <<EOF
 {
   "version": "${VERSION}",
+  "upstream": "v${CADDY_VERSION}",
+  "layer4": "${L4_VERSION}",
   "goos": "linux",
   "goarch": "${ARCH}",
   "forwardproxy_repo": "${FORWARDPROXY_REPO}",
@@ -98,7 +137,7 @@ cat > "${OUTPUT_DIR}/build-info.json" <<EOF
   "forwardproxy_commit": "${FORWARDPROXY_COMMIT}",
   "forwardproxy_patch": "${FORWARDPROXY_PATCH}",
   "plugin": "github.com/caddyserver/forwardproxy (patched naive branch)",
-  "note": "Built from official Caddy source with the naive forward_proxy module plus sx-ui stats patch."
+  "note": "Caddy with caddy-l4, naive forward_proxy and the sx-ui stats patch."
 }
 EOF
 
